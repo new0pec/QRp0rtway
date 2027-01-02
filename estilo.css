@@ -246,14 +246,14 @@ body .ticket dd .stand-red span,body .ticket dd .stand-green span,body.dep .tick
 .duo-plane .radar{flex:1;display:flex;flex-direction:column;margin-top:8px;} .duo-plane .radar-map{flex:1;height:auto;min-height:120px;}
 .duo-plane .radar-info{margin:6px 4px 0;} .duo-plane .check-go{flex-shrink:0;min-height:52px;margin-top:8px;}
 .duo-arr .radar-map.check-map{min-height:120px;}
-/* Porta de desembarque: placa fixa no canto do mapa de baixo; ao tocar dá lugar às quatro portas */
-.gate{position:absolute;z-index:4;left:8px;top:8px;cursor:default;touch-action:manipulation;} .gate[hidden],.gate [hidden]{display:none !important;}
+/* Porta de desembarque: placa fixa no canto do mapa de baixo; ao tocar dá lugar à fila das portas */
+.gate{position:absolute;z-index:4;left:8px;top:8px;max-width:calc(100% - 16px);cursor:default;touch-action:manipulation;} .gate[hidden],.gate [hidden]{display:none !important;}
 .gate-bar,.gate-pick{display:flex;align-items:center;border:0;border-radius:8px;background:#141414;color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.22),0 3px 10px rgba(0,0,0,.3);animation:confirm-fade .2s ease-out;}
 .gate-bar{gap:12px;padding:5px 5px 5px 13px;font:inherit;font-size:.95rem;font-weight:700;line-height:1.15;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .16s ease;} .gate-bar:active{transform:scale(.97);}
 .gate-bar b{display:grid;place-items:center;min-width:52px;height:46px;padding:5px 6px 0;border-radius:5px;background:#FE6A00;color:#141414;font-size:2.3rem;font-weight:900;line-height:1;}
 .gate-bar.empty b{background:transparent;color:#FE6A00;box-shadow:inset 0 0 0 2px #FE6A00;font-size:1.8rem;}
-.gate-pick{gap:6px;padding:5px;}
-.gate-pick button{display:grid;place-items:center;width:48px;height:46px;padding:4px 0 0;border:0;border-radius:5px;background:#3A3A37;color:#fff;font:inherit;font-size:1.6rem;font-weight:900;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .16s ease;} .gate-pick button:active{transform:scale(.94);}
+.gate-pick{gap:6px;padding:5px;} @media (max-width:379px){ .gate-pick{gap:4px;} }
+.gate-pick button{display:grid;place-items:center;width:48px;min-width:0;height:46px;padding:4px 0 0;border:0;border-radius:5px;background:#3A3A37;color:#fff;font:inherit;font-size:1.6rem;font-weight:900;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .16s ease;} .gate-pick button:active{transform:scale(.94);}
 .gate-pick button[aria-pressed=true]{background:#FE6A00;color:#141414;} .gate-pick .gate-back{width:44px;padding:0;background:transparent;}
 .gate button:focus-visible{outline:3px solid #FE6A00;outline-offset:2px;}
 @media (prefers-reduced-motion:reduce){ .gate-bar,.gate-pick,.gate-pick button{animation:none;transition:none;} }

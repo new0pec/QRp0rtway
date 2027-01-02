@@ -584,7 +584,7 @@ function startRadar(box, reg, stand) {
 }
 // Só nas Chegadas: porta de desembarque, à vista no mapa de baixo depois de o FLIC dar o voo como ARRIVED. O FLIC não traz
 // a porta e não há regra fixa, por isso é o motorista que a escolhe. Fica guardada neste telemóvel durante GATE_KEEP.
-const GATES = ['N', 'S', 'T', 'S2'], GATE_KEY = 'porta-desembarque', GATE_KEEP = 12 * 60 * 60 * 1000, GATE_CHECK = 60 * 1000;
+const GATES = ['N', 'S', 'T', 'S2', 'E'], GATE_KEY = 'porta-desembarque', GATE_KEEP = 12 * 60 * 60 * 1000, GATE_CHECK = 60 * 1000;
 function savedGates() {
   try {
     const all = JSON.parse(localStorage.getItem(GATE_KEY)) || {};

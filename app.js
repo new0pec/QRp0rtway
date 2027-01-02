@@ -715,7 +715,7 @@ function showTicket(f, tr) { // só nas Partidas; tr: a linha tocada, que recebe
   hideFromReaders(page, true);
   document.body.appendChild(overlay);
   overlay.querySelector('.ticket').focus({ preventScroll: true });
-  place = startStand(overlay, stand, f.eqt);
+  place = startStand(overlay, stand, f.eqt, undefined, undefined, boardGate(f));
   place.frame();
 }
 
@@ -900,6 +900,22 @@ function wayArrow(from, to, gap, r, plate) {
     head: `translate(${at(end)}) rotate(${(Math.atan2(uy, ux) * 180 / Math.PI).toFixed(1)})`,
   };
 }
+// Portas de embarque com autocarro, marcadas à mão no Google Maps. Cada porta é um lugar de autocarro com a grelha do
+// desenho, deitado ao longo da via de passagem (78° a partir do norte, no OpenStreetMap). Verde: embarque; vermelho: as outras.
+const BOARD_GATES = { '09': [38.768294, -9.130266], '10': [38.768341, -9.130277], '11': [38.768477, -9.130312], '12': [38.768511, -9.130324], '13': [38.768651, -9.130359] };
+const GATE_ROW = Object.keys(BOARD_GATES).sort(); // de sul para norte (sem o sort, o JavaScript punha a 09 no fim)
+const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros (a 11 e a 12 estão a 3,9 m uma da outra); a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
+const boardGate = f => { const k = String(f.gate || '').trim().padStart(2, '0'); return BOARD_GATES[k] && !/DEPARTED|CANCEL/i.test(f.remarks) ? k : ''; };
+const gateAt = (k, along = 0, side = 0) => { const [lat, lon] = BOARD_GATES[k], a = BAY_DIR * Math.PI / 180; return { lat: lat + (along * Math.cos(a) - side * Math.sin(a)) / 110574, lon: lon + (along * Math.sin(a) + side * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)) }; };
+// A grelha de losangos em metros, com o centro em 0,0: quatro losangos de largura, cada um com o dobro da altura
+const BAY_GRID = (() => {
+  const c = BAY_W / 4, n = v => Math.round(v * 1000) / 1000, lines = [];
+  for (let i = -3; i < 4; i++) {
+    const x0 = Math.max(0, i * c), y0 = (x0 - i * c) * 2, y1 = Math.min(BAY_L, (BAY_W - i * c) * 2), x1 = i * c + y1 / 2;
+    for (const s of [1, -1]) lines.push(`M${n(s * (x0 - BAY_W / 2))} ${n(y0 - BAY_L / 2)}L${n(s * (x1 - BAY_W / 2))} ${n(y1 - BAY_L / 2)}`);
+  }
+  return lines.join('');
+})();
 // O stand no mapa e a tua posição, em direto: partilhado pelo cartão das Chegadas e pelo das Partidas.
 const standState = `<div class="park-state" data-state="wait" role="status">
   <span class="park-badge" aria-hidden="true"></span>
@@ -907,7 +923,8 @@ const standState = `<div class="park-state" data-state="wait" role="status">
 </div>`;
 const standMap = `<div class="radar park-radar">
   <div class="radar-map park-map check-map"><div class="radar-tiles"></div><svg class="park-layer" aria-hidden="true"></svg>
-    <span class="radar-stand" hidden><b></b></span><span class="park-me" hidden></span>
+    <span class="radar-stand" hidden><b></b></span><span class="bay-pin" hidden></span><span class="park-me" hidden></span>
+    <button type="button" class="bay-switch" hidden></button>
     <button type="button" class="park-north" aria-pressed="false" aria-label="Bússola: rodar o mapa também quando estás parado"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 2l4.6 11H8.4z" fill="#D63A3A"/><path d="M13 24l4.6-11H8.4z" fill="currentColor" opacity=".45"/></svg><span>Bússola</span></button>
     <button type="button" class="radar-auto" aria-label="Voltar a enquadrar"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="8" r="1.7" fill="currentColor"/><path d="M8 .8v2.6M8 12.6v2.6M.8 8h2.6M12.6 8h2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Auto</button>
     <small class="radar-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></small></div>
@@ -947,7 +964,7 @@ function startCompass(onTurn, onEnd) {
 }
 // onMe recebe cada nova posição tua.
 // Liga o estado e o mapa que estão dentro de root. onState recebe ok, locked, gps, free ou plain sempre que o estado muda.
-function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
+function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate = '') { // gate: a porta de embarque do voo, só nas Partidas
   const pos = STAND_POS[stand], spot = pos && { lat: pos[0], lon: pos[1] };
   const zone = spot && standZone(stand); // círculo do avião; spot é o ponto vermelho (o pino)
   // Silhueta do avião deste voo, à escala. Nos stands marcados no nariz é o nariz que fica no ponto; nos outros é o centro.
@@ -959,9 +976,20 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
   const NS = 'http://www.w3.org/2000/svg';
   if (stand) { standEl.querySelector('b').textContent = stand; standEl.classList.add(standClass(stand) || 'stand-plain'); }
   let me = null, watch = null;
+  // Portas: o mapa mostra o stand ou as portas. Sem escolha tua, mostra as portas quando estás perto da porta e mais perto dela do que do stand.
+  const gatePin = $('.bay-pin'), gateSwitch = $('.bay-switch'), gateSpot = gate && gateAt(gate);
+  let gateChoice = null;
+  const nearGate = () => !!me && me.acc <= PARK_WEAK_GPS * 2 && distM(gateSpot, me) <= BAY_NEAR && (!spot || distM(gateSpot, me) < distM(zone, me));
+  const showGates = () => !!gate && (gateChoice === null ? nearGate() : gateChoice);
+  const drawSwitch = () => {
+    if (!gate) return;
+    const text = showGates() ? (stand ? `Ver stand ${stand}` : 'Ver tudo') : `Ver porta ${gate}`;
+    if (gateSwitch.textContent !== text) gateSwitch.textContent = text;
+    gateSwitch.hidden = false;
+  };
   let facing = lastFacing && Date.now() - lastFacing.at < FACING_KEEP ? lastFacing.deg : null; // null: ainda sem rumo, norte em cima
   const m = tileMap(map, $('.radar-tiles'), {
-    maxZ: 20.5, // acima do nível 19 os mosaicos são esticados, para continuar a aproximar nos últimos metros
+    maxZ: gate ? 21.5 : 20.5, // acima do nível 19 os mosaicos são esticados, para continuar a aproximar nos últimos metros
     onTakeOver: () => box.classList.add('manual'),
     onRelease: () => { box.classList.remove('manual'); frame(); },
     onDraw: () => {
@@ -972,6 +1000,7 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
       layer.setAttribute('viewBox', `0 0 ${map.clientWidth} ${map.clientHeight}`);
       layer.replaceChildren();
       const shape = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); layer.append(el); };
+      if (gate) drawGates(shape, turned);
       if (spot) {
         const q = m.onMap(zone);
         shape('circle', { class: 'check-area', cx: q.x, cy: q.y, r: zone.r / m.mpp(zone.lat) });
@@ -986,7 +1015,7 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
         const q = m.onMap(me);
         shape('circle', { class: 'park-acc', cx: q.x, cy: q.y, r: me.acc / m.mpp(me.lat) });
         m.put(meEl, me); meEl.hidden = false;
-        if (spot && !inStand(stand, me)) {
+        if (spot && !inStand(stand, me) && !showGates()) { // nas portas a seta do stand só tapava os números
           const s = m.onMap(spot), w = standEl.offsetWidth / 2 + 5, way = wayArrow(q, m.onMap(zone), facing === null ? 20 : 31, zone.r / m.mpp(zone.lat),
             { left: s.x - w, right: s.x + w, top: s.y - standEl.offsetHeight - 5, bottom: s.y + 3 });
           if (way) {
@@ -999,25 +1028,106 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
       }
     },
   });
+  // De perto, a grelha e o número de cada porta; de longe os lugares não se veem e fica só a placa da porta do voo.
+  function drawGates(shape, turned) {
+    const scale = 1 / m.mpp(gateSpot.lat), close = BAY_W * scale >= 11, q = m.onMap(gateSpot);
+    gatePin.hidden = close;
+    if (!close) {
+      // A placa foge da placa do stand quando as duas estão quase no mesmo sítio
+      const s = spot && m.onMap(spot), beside = s && Math.abs(q.x - s.x) < 74, under = beside && q.y >= s.y - 4;
+      const lift = beside && !under ? Math.max(0, 36 - (s.y - q.y)) : 0;
+      if (lift) shape('path', { class: 'bay-stem', d: `M${q.x} ${q.y}V${q.y - lift - 4}` });
+      shape('circle', { class: 'bay-dot', cx: q.x, cy: q.y, r: 4 });
+      gatePin.classList.toggle('under', !!under);
+      gatePin.style.left = `${q.x}px`; gatePin.style.top = `${q.y - lift}px`;
+      return;
+    }
+    for (const k of GATE_ROW) {
+      const c = m.onMap(gateAt(k)), kind = k === gate ? 'on' : 'off', turnTo = `translate(${c.x} ${c.y}) rotate(${BAY_DIR - turned}) scale(${scale})`;
+      shape('rect', { class: `bay-box ${kind}`, x: -BAY_W / 2, y: -BAY_L / 2, width: BAY_W, height: BAY_L, transform: turnTo });
+      shape('path', { class: `bay-grid ${kind}`, d: BAY_GRID, transform: turnTo });
+    }
+    const drawn = [];
+    for (const plate of gatePlates(m.view).sort((a, b) => b.on - a.on)) {
+      if (drawn.some(o => platesTouch(o, plate))) continue;
+      drawn.push(plate);
+      const { k, on, x, y, w, h } = plate;
+      shape('rect', { class: `bay-plate ${on ? 'on' : 'off'}`, x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 4 });
+      shape('text', { class: `bay-num ${on ? 'on' : 'off'}`, x, y: y + (on ? 6.5 : 5.5) });
+      layer.lastChild.textContent = k;
+    }
+  }
+  // Onde fica o número de cada porta na vista dada: na ponta do lugar. Duas portas lado a lado afastam os números até não se tocarem.
+  function gatePlates(view) {
+    const on = (k, along) => { const q = m.project(gateAt(k, along), view.z, view.t || 0); return { x: q.x - view.x, y: q.y - view.y }; };
+    const list = GATE_ROW.map(k => {
+      const end = on(k, -BAY_L / 2), mid = on(k, 0), far = Math.hypot(end.x - mid.x, end.y - mid.y), main = k === gate, w = main ? 36 : 29, h = main ? 24 : 20;
+      const ux = (end.x - mid.x) / far, uy = (end.y - mid.y) / far, out = 4 + Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2;
+      return { k, on: main, x: end.x + ux * out, y: end.y + uy * out, w, h, ux, uy };
+    });
+    list.forEach((a, i) => {
+      const b = list[i + 1];
+      if (!b) return;
+      const dx = b.x - a.x, dy = b.y - a.y, gapX = (a.w + b.w) / 2 + 5 - Math.abs(dx), gapY = (a.h + b.h) / 2 + 5 - Math.abs(dy);
+      if (gapX <= 0 || gapY <= 0) return;
+      const side = Math.sign(dy * a.ux - dx * a.uy) || 1, sx = -a.uy * side, sy = a.ux * side;
+      const push = Math.min(Math.abs(sx) > .01 ? gapX / Math.abs(sx) : 99, Math.abs(sy) > .01 ? gapY / Math.abs(sy) : 99, 24) / 2;
+      a.x -= sx * push; a.y -= sy * push; b.x += sx * push; b.y += sy * push;
+    });
+    return list;
+  }
+  function platesTouch(a, b) { return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 3; }
+  // A melhor vista das portas: as cinco e tu; se não couberem com tamanho para se verem, só as mais próximas da porta do voo.
+  // Nenhum número fica debaixo dos botões ou do crédito.
+  function fitGates() {
+    const corners = [gateSwitch, northEl, $('.radar-credit')].map(el => ({ x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2, w: el.offsetWidth, h: el.offsetHeight }));
+    const near = [...GATE_ROW].sort((a, b) => distM(gateSpot, gateAt(a)) - distM(gateSpot, gateAt(b)));
+    const mine = me && nearGate() && { ...me, pad: [facing === null ? 16 : 26, 16, 22, 16] };
+    const tries = [...(mine ? [[near, mine]] : []), [near], [near.slice(0, 3)], [near.slice(0, 2)], [near.slice(0, 1)]];
+    let view = null;
+    for (const [keys, extra] of tries) for (const [side, up] of [[0, 0], [50, 0], [100, 0], [-60, 0], [0, 40], [0, -40]]) for (const more of [0, 12, 24, 36]) {
+      const pts = keys.flatMap(k => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => ({ ...gateAt(k, a * BAY_L / 2, b * BAY_W / 2), pad: [2, 2, 2, 2] })).concat({ ...gateAt(k, -BAY_L / 2), pad: [28, 42, 28, 42] }));
+      if (extra) pts.push(extra);
+      view = m.fit(pts.map(p => ({ ...p, pad: [p.pad[0] + more + Math.max(0, -up), p.pad[1] + Math.max(0, -side), p.pad[2] + more + Math.max(0, up), p.pad[3] + Math.max(0, side)] })), 21.5, 6, facing || 0);
+      if (BAY_W * m.world(view.z) / (40075016.686 * Math.cos(gateSpot.lat * Math.PI / 180)) < 13) continue;
+      const plates = gatePlates(view).filter(p => keys.includes(p.k));
+      if (!plates.some((p, i) => corners.some(c => platesTouch(p, c)) || plates.some((o, j) => j > i && platesTouch(p, o)))) return view;
+    }
+    return view;
+  }
   // O stand e a tua posição ficam sempre os dois no mapa, o mais perto possível: quanto mais perto do stand, mais
   // aproximado. Dentro do círculo do avião o mapa fica quieto. Sem stand conhecido, a tua posição ou o aeroporto.
   const circle = (c, pad) => { const r = c.r / 110574, k = Math.cos(c.lat * Math.PI / 180); return [0, 90, 180, 270].map(d => { const a = (d + (facing || 0)) * Math.PI / 180; return { lat: c.lat + r * Math.cos(a), lon: c.lon + r * Math.sin(a) / k, pad }; }); }; // os extremos do círculo no ecrã
   const points = () => {
     const mine = me && { ...me, pad: [facing === null ? 16 : 26, 16, 22, 16] }; // com espaço para a seta
-    if (!spot) return [mine || { ...LIS, pad: [0, 0, 0, 0] }];
+    // A porta sai da conta quando já estás a chegar ao stand, para o mapa se aproximar do avião
+    const arriving = gate && me && spot && distM(zone, me) < Math.min(250, distM(gateSpot, me));
+    const door = gate && !arriving ? [{ ...gateSpot, pad: [44, 50, 40, 50] }] : [];
+    if (!spot) return mine || gate ? [...door, ...(mine ? [mine] : [])] : [{ ...LIS, pad: [0, 0, 0, 0] }];
     const pts = [{ ...spot, pad: [40, 26, 4, 26] }, ...circle(zone, [4, 4, 4, 4])];
     if (hull) for (const [far, side] of [[size[0] / 2, 0], [-size[0] / 2, 0], [-size[0] * .12, size[1] / 2], [-size[0] * .12, -size[1] / 2]]) pts.push({ ...ahead(hull.at, far, side), pad: [4, 4, 4, 4] });
     if (mine) pts.push(mine);
+    pts.push(...door);
     // Pausa ligada: mostra também a zona da pausa, até estares mais perto do stand do que dela
     if (showBreakZone() && me && distM(BREAK_ZONE, me) - BREAK_ZONE.r < distM(zone, me) - zone.r) pts.push(...circle(BREAK_ZONE, [4, 4, 4, 4]));
     return pts;
   };
-  const best = pts => m.fit(pts, spot ? 20.5 : 15, 10, facing || 0);
-  const frame = smooth => m.go(best(points()), smooth);
+  const best = pts => showGates() ? fitGates() : m.fit(pts, spot ? 20.5 : gate ? 18 : 15, 10, facing || 0);
+  const frame = smooth => { drawSwitch(); m.go(best(points()), smooth); };
+  let gatesShown = false;
   const follow = () => {
-    if (!m.manual) { const pts = points(); if (Math.abs(turnBy((m.goal || m.view).t || 0, facing || 0)) > 3 || !m.holds(pts) || best(pts).z > (m.goal || m.view).z + .2) { frame(); return; } }
+    if (gate && showGates() !== gatesShown) { gatesShown = !gatesShown; if (!m.manual) { frame(); return; } }
+    drawSwitch();
+    if (!m.manual && showGates()) { // só mexe no mapa se a melhor vista mudou mesmo
+      const to = best(), v = m.goal || m.view;
+      if (Math.abs(to.z - v.z) > .1 || Math.abs(turnBy(v.t || 0, to.t)) > 3 || Math.hypot(to.x - v.x, to.y - v.y) > 14) { m.go(to); return; }
+    } else if (!m.manual) { const pts = points(); if (Math.abs(turnBy((m.goal || m.view).t || 0, facing || 0)) > 3 || !m.holds(pts) || best(pts).z > (m.goal || m.view).z + .2) { frame(); return; } }
     m.render();
   };
+  if (gate) {
+    gatePin.textContent = `Porta ${gate}`;
+    gateSwitch.addEventListener('click', () => { gateChoice = !showGates(); gatesShown = gateChoice; if (m.manual) m.release(); else frame(); });
+  }
   const face = deg => { facing = norm360(deg); lastFacing = { deg: facing, at: Date.now() }; };
   let movedAt = 0, needle = null, compass = null;
   const showCompass = on => { northEl.classList.toggle('on', on); northEl.setAttribute('aria-pressed', on); };

@@ -902,9 +902,9 @@ function wayArrow(from, to, gap, r, plate) {
 }
 // Portas de embarque com autocarro, marcadas à mão no Google Maps. Cada porta é um lugar de autocarro com a grelha do
 // desenho, deitado ao longo da via de passagem (78° a partir do norte, no OpenStreetMap). Verde: embarque; vermelho: as outras.
-const BOARD_GATES = { '09': [38.768294, -9.130266], '10': [38.768341, -9.130277], '11': [38.768477, -9.130312], '12': [38.768511, -9.130324], '13': [38.768651, -9.130359] };
+const BOARD_GATES = { '09': [38.768292, -9.130264], '10': [38.768380, -9.130288], '11': [38.768469, -9.130312], '12': [38.768557, -9.130335], '13': [38.768645, -9.130359] };
 const GATE_ROW = Object.keys(BOARD_GATES).sort(); // de sul para norte (sem o sort, o JavaScript punha a 09 no fim)
-const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros (a 11 e a 12 estão a 3,9 m uma da outra); a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
+const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros; as portas estão alinhadas e a 10 m umas das outras, com a faixa branca entre a 09 e a 10 e entre a 11 e a 12; a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
 const boardGate = f => { const k = String(f.gate || '').trim().padStart(2, '0'); return BOARD_GATES[k] && !/DEPARTED|CANCEL/i.test(f.remarks) ? k : ''; };
 const gateAt = (k, along = 0, side = 0) => { const [lat, lon] = BOARD_GATES[k], a = BAY_DIR * Math.PI / 180; return { lat: lat + (along * Math.cos(a) - side * Math.sin(a)) / 110574, lon: lon + (along * Math.sin(a) + side * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)) }; };
 // A grelha de losangos em metros, com o centro em 0,0: quatro losangos de largura, cada um com o dobro da altura

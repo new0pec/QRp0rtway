@@ -869,6 +869,28 @@ function inStand(k, me) {
 const BREAK_ZONE = { lat: 38.769344, lon: -9.130650, r: 150 };
 const inBreakZone = me => distM(BREAK_ZONE, me) <= BREAK_ZONE.r;
 const showBreakZone = () => offStandOK && !TEST_ANYWHERE;
+// Seta de pontos da tua posição até ao stand, em linha reta: mostra a direção, não o caminho a conduzir.
+// from, to: pontos no ecrã; gap: espaço livre à volta de ti; r: raio do círculo do avião; plate: a placa com o número
+// do stand. Para antes do círculo e da placa. Devolve null se não houver espaço para a seta.
+function wayArrow(from, to, gap, r, plate) {
+  const far = Math.hypot(to.x - from.x, to.y - from.y), ux = (to.x - from.x) / far, uy = (to.y - from.y) / far;
+  let end = far - Math.max(r, 10) - 5;
+  // Onde a linha entra na placa, se passar por ela
+  let enter = 0, leave = far;
+  for (const [o, u, lo, hi] of [[from.x, ux, plate.left, plate.right], [from.y, uy, plate.top, plate.bottom]]) {
+    if (Math.abs(u) < 1e-6) { if (o < lo || o > hi) leave = -1; continue; }
+    const a = (lo - o) / u, b = (hi - o) / u;
+    enter = Math.max(enter, Math.min(a, b)); leave = Math.min(leave, Math.max(a, b));
+  }
+  if (enter < leave) end = Math.min(end, enter);
+  const room = end - 23 - gap; // 23: a ponta da seta
+  if (!(room >= -12)) return null; // já perto demais; com pouco espaço fica só a ponta, sem pontos
+  const n = Math.round(room / 13), at = k => `${(from.x + ux * k).toFixed(1)} ${(from.y + uy * k).toFixed(1)}`;
+  return {
+    dots: Array.from({ length: room < 0 ? 0 : n + 1 }, (_, i) => `M${at(gap + (n ? room * i / n : 0))}h.01`).join(''),
+    head: `translate(${at(end)}) rotate(${(Math.atan2(uy, ux) * 180 / Math.PI).toFixed(1)})`,
+  };
+}
 // O stand no mapa e a tua posição, em direto: partilhado pelo cartão das Chegadas e pelo das Partidas.
 const standState = `<div class="park-state" data-state="wait" role="status">
   <span class="park-badge" aria-hidden="true"></span>
@@ -955,6 +977,16 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}) {
         const q = m.onMap(me);
         shape('circle', { class: 'park-acc', cx: q.x, cy: q.y, r: me.acc / m.mpp(me.lat) });
         m.put(meEl, me); meEl.hidden = false;
+        if (spot && !inStand(stand, me)) {
+          const s = m.onMap(spot), w = standEl.offsetWidth / 2 + 5, way = wayArrow(q, m.onMap(zone), facing === null ? 20 : 31, zone.r / m.mpp(zone.lat),
+            { left: s.x - w, right: s.x + w, top: s.y - standEl.offsetHeight - 5, bottom: s.y + 3 });
+          if (way) {
+            const tip = 'M0 0L-17-10L-12.5 0L-17 10Z';
+            shape('path', { class: 'way-edge', d: way.dots }); shape('path', { class: 'way-head-edge', d: tip, transform: way.head });
+            shape('path', { class: 'way-case', d: way.dots }); shape('path', { class: 'way-dots', d: way.dots });
+            shape('path', { class: 'way-head', d: tip, transform: way.head });
+          }
+        }
       }
     },
   });

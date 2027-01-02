@@ -142,6 +142,9 @@ tbody tr[data-idx] td:first-child{background:linear-gradient(var(--row,transpare
 .park-radar{margin-top:12px;} .radar-map.park-map{height:min(340px,44vh);}
 .park-layer{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;overflow:visible;}
 .park-acc{fill:rgba(47,107,255,.14);stroke:rgba(47,107,255,.5);stroke-width:1.5;}
+/* Seta de pontos até ao stand */
+.way-edge,.way-case,.way-dots{fill:none;stroke-linecap:round;} .way-edge{stroke:rgba(0,0,0,.2);stroke-width:12.5;} .way-case{stroke:#fff;stroke-width:10;} .way-dots{stroke:#2F6BFF;stroke-width:6.5;}
+.way-head{fill:#2F6BFF;stroke:#fff;stroke-width:6;stroke-linejoin:round;paint-order:stroke;} .way-head-edge{fill:none;stroke:rgba(0,0,0,.2);stroke-width:8.5;stroke-linejoin:round;}
 .park-me{position:absolute;z-index:3;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#2F6BFF;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.35);}
 .park-me[hidden]{display:none;}
 /* O mapa roda contigo: a seta azul aponta para a frente e a agulha vermelha para o norte */

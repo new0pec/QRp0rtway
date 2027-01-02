@@ -897,6 +897,7 @@ function wayArrow(from, to, gap, r, plate) {
   const n = Math.round(room / 13), at = k => `${(from.x + ux * k).toFixed(1)} ${(from.y + uy * k).toFixed(1)}`;
   return {
     dots: Array.from({ length: room < 0 ? 0 : n + 1 }, (_, i) => `M${at(gap + (n ? room * i / n : 0))}h.01`).join(''),
+    path: Array.from({ length: Math.ceil(end / 12) + 1 }, (_, i) => Math.max(0, end - i * 12)).map(k => ({ x: from.x + ux * k, y: from.y + uy * k })), // da ponta para trás
     head: `translate(${at(end)}) rotate(${(Math.atan2(uy, ux) * 180 / Math.PI).toFixed(1)})`,
   };
 }
@@ -905,7 +906,7 @@ function wayArrow(from, to, gap, r, plate) {
 const BOARD_GATES = { '09': [38.768293, -9.130264], '10': [38.768340, -9.130277], '11': [38.768477, -9.130314], '12': [38.768524, -9.130327], '13': [38.768645, -9.130359] };
 const GATE_ROW = Object.keys(BOARD_GATES).sort(); // de sul para norte (sem o sort, o JavaScript punha a 09 no fim)
 const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros; as portas estão alinhadas e todas à mesma distância da sua faixa branca, que passa entre a 09 e a 10 e entre a 11 e a 12; a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
-const boardGate = f => { const k = String(f.gate || '').trim().padStart(2, '0'); return BOARD_GATES[k] && !/DEPARTED|CANCEL/i.test(f.remarks) ? k : ''; };
+const boardGate = f => { const k = String(f.gate || '').trim().padStart(2, '0'); return BOARD_GATES[k] ? k : ''; }; // aparece sempre, também depois de o voo partir
 const gateAt = (k, along = 0, side = 0) => { const [lat, lon] = BOARD_GATES[k], a = BAY_DIR * Math.PI / 180; return { lat: lat + (along * Math.cos(a) - side * Math.sin(a)) / 110574, lon: lon + (along * Math.sin(a) + side * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)) }; };
 // A grelha de losangos em metros, com o centro em 0,0: quatro losangos de largura, cada um com o dobro da altura
 const BAY_GRID = (() => {
@@ -1000,6 +1001,7 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
       layer.setAttribute('viewBox', `0 0 ${map.clientWidth} ${map.clientHeight}`);
       layer.replaceChildren();
       const shape = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); layer.append(el); };
+      let arrow = [];
       if (gate) drawGates(shape, turned);
       if (spot) {
         const q = m.onMap(zone);
@@ -1019,6 +1021,7 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
           const s = m.onMap(spot), w = standEl.offsetWidth / 2 + 5, way = wayArrow(q, m.onMap(zone), facing === null ? 20 : 31, zone.r / m.mpp(zone.lat),
             { left: s.x - w, right: s.x + w, top: s.y - standEl.offsetHeight - 5, bottom: s.y + 3 });
           if (way) {
+            arrow = way.path;
             const tip = 'M0 0L-17-10L-12.5 0L-17 10Z';
             shape('path', { class: 'way-edge', d: way.dots }); shape('path', { class: 'way-head-edge', d: tip, transform: way.head });
             shape('path', { class: 'way-case', d: way.dots }); shape('path', { class: 'way-dots', d: way.dots });
@@ -1026,22 +1029,14 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
           }
         }
       }
+      if (gate && !gatePin.hidden) placePin(shape, arrow);
     },
   });
   // De perto, a grelha e o número de cada porta; de longe os lugares não se veem e fica só a placa da porta do voo.
   function drawGates(shape, turned) {
-    const scale = 1 / m.mpp(gateSpot.lat), close = BAY_W * scale >= 11, q = m.onMap(gateSpot);
+    const scale = 1 / m.mpp(gateSpot.lat), close = BAY_W * scale >= 11;
     gatePin.hidden = close;
-    if (!close) {
-      // A placa foge da placa do stand quando as duas estão quase no mesmo sítio
-      const s = spot && m.onMap(spot), beside = s && Math.abs(q.x - s.x) < 74, under = beside && q.y >= s.y - 4;
-      const lift = beside && !under ? Math.max(0, 36 - (s.y - q.y)) : 0;
-      if (lift) shape('path', { class: 'bay-stem', d: `M${q.x} ${q.y}V${q.y - lift - 4}` });
-      shape('circle', { class: 'bay-dot', cx: q.x, cy: q.y, r: 4 });
-      gatePin.classList.toggle('under', !!under);
-      gatePin.style.left = `${q.x}px`; gatePin.style.top = `${q.y - lift}px`;
-      return;
-    }
+    if (!close) return;
     for (const k of GATE_ROW) {
       const c = m.onMap(gateAt(k)), kind = k === gate ? 'on' : 'off', turnTo = `translate(${c.x} ${c.y}) rotate(${BAY_DIR - turned}) scale(${scale})`;
       shape('rect', { class: `bay-box ${kind}`, x: -BAY_W / 2, y: -BAY_L / 2, width: BAY_W, height: BAY_L, transform: turnTo });
@@ -1056,6 +1051,33 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
       shape('text', { class: `bay-num ${on ? 'on' : 'off'}`, x, y: y + (on ? 6.5 : 5.5) });
       layer.lastChild.textContent = k;
     }
+  }
+  // A placa da porta vai para o sítio livre mais perto do ponto: dentro do mapa e sem tapar o stand, a seta, a tua posição ou os botões.
+  let pinSpot = -1;
+  function placePin(shape, arrow) {
+    const q = m.onMap(gateSpot), W = map.clientWidth, H = map.clientHeight, w = gatePin.offsetWidth + 4, h = gatePin.offsetHeight + 4;
+    const seen = q.x > 0 && q.x < W && q.y > 0 && q.y < H, avoid = [];
+    for (const el of [gateSwitch, northEl, $('.radar-auto'), $('.radar-credit')]) if (el.offsetWidth) avoid.push({ x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2, w: el.offsetWidth, h: el.offsetHeight, cost: 600 });
+    if (spot) {
+      const s = m.onMap(spot), sh = standEl.offsetHeight + 4;
+      avoid.push({ x: s.x, y: s.y - sh / 2, w: standEl.offsetWidth + 4, h: sh, cost: 800 }, { x: s.x, y: s.y, w: 16, h: 16, cost: 60 });
+    }
+    if (me) { const c = m.onMap(me); avoid.push({ x: c.x, y: c.y, w: facing === null ? 20 : 46, h: facing === null ? 20 : 46, cost: 500 }); }
+    arrow.forEach((c, i) => avoid.push({ x: c.x, y: c.y, w: i < 3 ? 22 : 10, h: i < 3 ? 22 : 10, cost: i < 3 ? 200 : 40 }));
+    let best = null;
+    for (let i = 0; i < (seen ? 112 : 1); i++) { // 16 direções (a primeira é para cima), cada vez mais longe
+      const a = (i % 16) * Math.PI / 8, gap = 8 + Math.floor(i / 16) * 14, ux = Math.sin(a), uy = -Math.cos(a);
+      const edge = Math.min(Math.abs(ux) > .01 ? w / 2 / Math.abs(ux) : 999, Math.abs(uy) > .01 ? h / 2 / Math.abs(uy) : 999);
+      const c = { x: q.x + ux * (edge + gap), y: q.y + uy * (edge + gap), w, h };
+      let cost = gap * 1.5 + (1 - Math.cos(a)) * 6 - (i === pinSpot ? 12 : 0); // o desconto evita que a placa salte de um lado para o outro
+      if (c.x - w / 2 < 4 || c.x + w / 2 > W - 4 || c.y - h / 2 < 4 || c.y + h / 2 > H - 4) cost += 2000;
+      for (const o of avoid) if (platesTouch(c, o)) cost += o.cost;
+      if (!best || cost < best.cost) best = { ...c, cost, i, gap };
+    }
+    pinSpot = best.i;
+    if (best.gap > 8) { const line = `M${q.x} ${q.y}L${best.x} ${best.y}`; shape('path', { class: 'bay-stem-edge', d: line }); shape('path', { class: 'bay-stem', d: line }); }
+    shape('circle', { class: 'bay-dot', cx: q.x, cy: q.y, r: 4 });
+    gatePin.style.left = `${best.x}px`; gatePin.style.top = `${best.y}px`;
   }
   // Onde fica o número de cada porta na vista dada: na ponta do lugar. Duas portas lado a lado afastam os números até não se tocarem.
   function gatePlates(view) {

@@ -251,6 +251,7 @@ window.addEventListener('pageshow', () => refreshIfDue(REFRESH_RETRY));
 // Só nas Partidas: tocar numa linha abre os detalhes do voo em forma de cartão de embarque.
 // O FLIC só envia códigos; um código que não esteja nestas listas aparece tal como vem.
 const CITIES = {
+  POZ: 'Poznan', EDO: 'Edremit', BDS: 'Brindisi', CWL: 'Cardiff', RVN: 'Rovaniemi', SXM: 'São Martinho', NAS: 'Nassau', RMO: 'Chisinau', LBG: 'Paris Le Bourget',
   ABJ: 'Abidjan', ACC: 'Acra', ACE: 'Lanzarote', AGA: 'Agadir', AGP: 'Málaga', ALC: 'Alicante', ALG: 'Argel', AMM: 'Amã', AMS: 'Amesterdão', ARN: 'Estocolmo', ATH: 'Atenas', AUH: 'Abu Dhabi', AYT: 'Antália',
   BCN: 'Barcelona', BEG: 'Belgrado', BEL: 'Belém', BER: 'Berlim', BFS: 'Belfast', BGY: 'Bérgamo', BHX: 'Birmingham', BIO: 'Bilbau', BJL: 'Banjul', BLL: 'Billund', BLQ: 'Bolonha', BOD: 'Bordéus', BOS: 'Boston', BRI: 'Bari', BRS: 'Bristol', BRU: 'Bruxelas', BSB: 'Brasília', BSL: 'Basileia', BUD: 'Budapeste', BVA: 'Paris Beauvais', BVC: 'Boa Vista',
   CAG: 'Cagliari', CAI: 'Cairo', CCS: 'Caracas', CDG: 'Paris', CGN: 'Colónia', CIA: 'Roma Ciampino', CMN: 'Casablanca', CNF: 'Belo Horizonte', CPH: 'Copenhaga', CRL: 'Charleroi', CTA: 'Catânia', CUN: 'Cancún', CWB: 'Curitiba',
@@ -521,7 +522,7 @@ function startRadar(box, reg, stand) {
     const mine = me && { ...me, pad: [16, 16, 22, 16] }, home = spot ? { ...spot, pad: [44, 26, 22, 26] } : { ...LIS, pad: [14, 44, 22, 14] };
     const pts = plane ? [{ ...place(), pad: [26, 26, 30, 26] }, mine || home] : [{ ...LIS, pad: [14, 44, 22, 14] }, mine].filter(Boolean);
     // A porta de desembarque ocupa o topo do mapa: deixa-lhe espaço, se o mapa tiver altura para isso
-    const roof = map.clientHeight >= 150 && box.querySelector('.gate:not([hidden])') ? 54 : 0;
+    const roof = map.clientHeight >= 150 && box.querySelector('.gate:not([hidden])') ? 58 : 0;
     return pts.map(p => ({ ...p, pad: [p.pad[0] + roof, ...p.pad.slice(1)] }));
   };
   const best = pts => m.fit(pts, plane ? 17 : 8);
@@ -597,16 +598,24 @@ function saveGate(id, gate) {
   try { localStorage.setItem(GATE_KEY, JSON.stringify(all)); } catch { /* sem armazenamento */ }
 }
 const gateBox = `<div class="gate" hidden>
-    <button type="button" class="gate-bar"><span>Porta de<br>desembarque</span><b></b></button>
+    <button type="button" class="gate-bar"><span class="gate-from"><strong></strong><small></small></span><svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M1.5 8h15M11 2.5L16.8 8 11 13.5"/></svg><span class="gate-word">Porta</span><b></b></button>
     <div class="gate-pick" role="group" aria-label="Escolher a porta de desembarque" hidden>${GATES.map(g => `<button type="button" data-gate="${g}">${g}</button>`).join('')}<button type="button" class="gate-back" aria-label="Voltar sem mudar"><svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div></div>`;
 // Devolve a função que a desliga
 function startGate(el, f) {
   const bar = el.querySelector('.gate-bar'), pick = el.querySelector('.gate-pick'), id = `${f.fullFlight} ${f.registration}`;
   let gate = (savedGates()[id] || {}).gate || '', timer = null;
+  // De onde veio: o código em grande, como a porta, e a cidade por baixo. Voos com escala trazem mais de um código: "ACC TMS"
+  const stops = String(f.place || '').split(/\s+/).filter(Boolean), cities = stops.map(c => CITIES[c]).filter(Boolean).join(' · ');
+  const from = bar.querySelector('.gate-from');
+  from.querySelector('strong').textContent = stops.join(' · ');
+  from.querySelector('small').textContent = cities;
+  from.classList.toggle('multi', stops.length > 1);
+  bar.classList.toggle('no-from', !stops.length);
+  const came = stops.length ? `Chegou de ${cities || stops.join(', ')}. ` : '';
   const draw = () => {
     bar.querySelector('b').textContent = gate || '?';
     bar.classList.toggle('empty', !gate);
-    bar.setAttribute('aria-label', gate ? `Porta de desembarque ${gate}. Toca para mudar` : 'Porta de desembarque por escolher. Toca para escolher');
+    bar.setAttribute('aria-label', came + (gate ? `Porta de desembarque ${gate}. Toca para mudar` : 'Porta de desembarque por escolher. Toca para escolher'));
     pick.querySelectorAll('[data-gate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.gate === gate));
   };
   const open = on => {

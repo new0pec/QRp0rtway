@@ -903,9 +903,11 @@ function wayArrow(from, to, gap, r, plate) {
 }
 // Portas de embarque com autocarro, marcadas à mão no Google Maps. Cada porta é um lugar de autocarro com a grelha do
 // desenho, deitado ao longo da via de passagem (78° a partir do norte, no OpenStreetMap). Verde: embarque; vermelho: as outras.
-const BOARD_GATES = { '09': [38.768293, -9.130264], '10': [38.768340, -9.130277], '11': [38.768477, -9.130314], '12': [38.768524, -9.130327], '13': [38.768645, -9.130359] };
-const GATE_ROW = Object.keys(BOARD_GATES).sort(); // de sul para norte (sem o sort, o JavaScript punha a 09 no fim)
-const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros; as portas estão alinhadas e todas à mesma distância da sua faixa branca, que passa entre a 09 e a 10 e entre a 11 e a 12; a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
+const BOARD_GATES = { '09': [38.768293, -9.130264], '10': [38.768340, -9.130277], '11': [38.768477, -9.130314], '12': [38.768524, -9.130327], '13': [38.768645, -9.130359],
+  '18': [38.770581, -9.130946], '19': [38.770664, -9.131176], '20': [38.770738, -9.131196], '21': [38.770850, -9.131018] };
+const GATE_ROW = Object.keys(BOARD_GATES).sort(); // sem o sort, o JavaScript punha a 09 no fim
+const gateGroup = k => GATE_ROW.filter(o => (o < '18') === (k < '18')); // 09 a 13 e 18 a 21 são dois edifícios, a 220 m: o mapa enquadra só o da porta do voo
+const BAY_DIR = 78, BAY_W = 3.7, BAY_L = 6.8, BAY_NEAR = 120; // graus e metros; as portas 09 a 13 estão alinhadas e todas à mesma distância da sua faixa branca, que passa entre a 09 e a 10 e entre a 11 e a 12; a menos de BAY_NEAR da porta o mapa aproxima-se sozinho
 const boardGate = f => { const k = String(f.gate || '').trim().padStart(2, '0'); return BOARD_GATES[k] ? k : ''; }; // aparece sempre, também depois de o voo partir
 const gateAt = (k, along = 0, side = 0) => { const [lat, lon] = BOARD_GATES[k], a = BAY_DIR * Math.PI / 180; return { lat: lat + (along * Math.cos(a) - side * Math.sin(a)) / 110574, lon: lon + (along * Math.sin(a) + side * Math.cos(a)) / (111320 * Math.cos(lat * Math.PI / 180)) }; };
 // A grelha de losangos em metros, com o centro em 0,0: quatro losangos de largura, cada um com o dobro da altura
@@ -1099,11 +1101,11 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
     return list;
   }
   function platesTouch(a, b) { return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 3 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 3; }
-  // A melhor vista das portas: as cinco e tu; se não couberem com tamanho para se verem, só as mais próximas da porta do voo.
-  // Nenhum número fica debaixo dos botões ou do crédito.
+  // A melhor vista das portas: todas as do edifício e tu; se não couberem com tamanho para se verem, só as mais próximas da porta do voo.
+  // Nenhum número, nem o lugar verde, fica debaixo dos botões ou do crédito, nem cortado pela borda.
   function fitGates() {
     const corners = [gateSwitch, northEl, $('.radar-credit')].map(el => ({ x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2, w: el.offsetWidth, h: el.offsetHeight }));
-    const near = [...GATE_ROW].sort((a, b) => distM(gateSpot, gateAt(a)) - distM(gateSpot, gateAt(b)));
+    const near = gateGroup(gate).sort((a, b) => distM(gateSpot, gateAt(a)) - distM(gateSpot, gateAt(b)));
     const mine = me && nearGate() && { ...me, pad: [facing === null ? 16 : 26, 16, 22, 16] };
     const tries = [...(mine ? [[near, mine]] : []), [near], [near.slice(0, 3)], [near.slice(0, 2)], [near.slice(0, 1)]];
     let view = null;
@@ -1111,9 +1113,14 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
       const pts = keys.flatMap(k => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => ({ ...gateAt(k, a * BAY_L / 2, b * BAY_W / 2), pad: [2, 2, 2, 2] })).concat({ ...gateAt(k, -BAY_L / 2), pad: [28, 42, 28, 42] }));
       if (extra) pts.push(extra);
       view = m.fit(pts.map(p => ({ ...p, pad: [p.pad[0] + more + Math.max(0, -up), p.pad[1] + Math.max(0, -side), p.pad[2] + more + Math.max(0, up), p.pad[3] + Math.max(0, side)] })), 21.5, 6, facing || 0);
-      if (BAY_W * m.world(view.z) / (40075016.686 * Math.cos(gateSpot.lat * Math.PI / 180)) < 13) continue;
+      const wide = BAY_W * m.world(view.z) / (40075016.686 * Math.cos(gateSpot.lat * Math.PI / 180));
+      if (wide < 13) continue;
+      // O lugar verde também fica à vista, do princípio ao fim
+      const green = [-.36, -.18, 0, .18, .36].map(k => { const q = m.project(gateAt(gate, k * BAY_L), view.z, view.t || 0); return { x: q.x - view.x, y: q.y - view.y, w: wide, h: wide }; });
+      if (green.some(p => corners.some(c => platesTouch(p, c)))) continue;
       const plates = gatePlates(view).filter(p => keys.includes(p.k));
-      if (!plates.some((p, i) => corners.some(c => platesTouch(p, c)) || plates.some((o, j) => j > i && platesTouch(p, o)))) return view;
+      const off = p => p.x - p.w / 2 < 2 || p.y - p.h / 2 < 2 || p.x + p.w / 2 > map.clientWidth - 2 || p.y + p.h / 2 > map.clientHeight - 2; // cortado pela borda do mapa
+      if (!plates.some((p, i) => off(p) || corners.some(c => platesTouch(p, c)) || plates.some((o, j) => j > i && platesTouch(p, o)))) return view;
     }
     return view;
   }
@@ -1134,7 +1141,26 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
     if (showBreakZone() && me && distM(BREAK_ZONE, me) - BREAK_ZONE.r < distM(zone, me) - zone.r) pts.push(...circle(BREAK_ZONE, [4, 4, 4, 4]));
     return pts;
   };
-  const best = pts => showGates() ? fitGates() : m.fit(pts, spot ? 20.5 : gate ? 18 : 15, 10, facing || 0);
+  // A placa do stand e a tua posição não ficam debaixo dos botões nem do crédito: se ficarem, procura a vista mais próxima que as mostre
+  const covered = v => {
+    const at = p => { const q = m.project(p, v.z, v.t || 0); return { x: q.x - v.x, y: q.y - v.y }; }, marks = [];
+    if (spot) { const q = at(spot); marks.push({ x: q.x, y: q.y - 17, w: 50, h: 34 }); }
+    if (me) marks.push({ ...at(me), w: 26, h: 26 });
+    const corners = [gateSwitch, northEl, $('.radar-credit')].filter(el => el.offsetWidth).map(el => ({ x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2, w: el.offsetWidth, h: el.offsetHeight }));
+    return marks.some(a => corners.some(c => platesTouch(a, c)));
+  };
+  const fitClear = pts => {
+    const fit = (u, r, d, l) => m.fit(pts.map(p => ({ ...p, pad: [p.pad[0] + u, p.pad[1] + r, p.pad[2] + d, p.pad[3] + l] })), spot ? 20.5 : gate ? 18 : 15, 10, facing || 0);
+    const first = fit(0, 0, 0, 0);
+    if (!covered(first)) return first;
+    let found = null;
+    for (const u of [0, 24, 48]) for (const d of [0, 24, 48]) for (const [r, l] of [[0, 0], [0, 50], [50, 0], [0, 110], [110, 0]]) {
+      const v = fit(u, r, d, l);
+      if ((!found || v.z > found.z) && !covered(v)) found = v;
+    }
+    return found || first;
+  };
+  const best = pts => showGates() ? fitGates() : fitClear(pts);
   const frame = smooth => { drawSwitch(); m.go(best(points()), smooth); };
   let gatesShown = false;
   const follow = () => {
@@ -1143,7 +1169,7 @@ function startStand(root, stand, eqt, onState = () => {}, onMe = () => {}, gate 
     if (!m.manual && showGates()) { // só mexe no mapa se a melhor vista mudou mesmo
       const to = best(), v = m.goal || m.view;
       if (Math.abs(to.z - v.z) > .1 || Math.abs(turnBy(v.t || 0, to.t)) > 3 || Math.hypot(to.x - v.x, to.y - v.y) > 14) { m.go(to); return; }
-    } else if (!m.manual) { const pts = points(); if (Math.abs(turnBy((m.goal || m.view).t || 0, facing || 0)) > 3 || !m.holds(pts) || best(pts).z > (m.goal || m.view).z + .2) { frame(); return; } }
+    } else if (!m.manual) { const pts = points(); if (Math.abs(turnBy((m.goal || m.view).t || 0, facing || 0)) > 3 || !m.holds(pts)) { frame(); return; } const to = best(pts), v = m.goal || m.view; if (to.z > v.z + .2 || (covered(v) && !covered(to))) { frame(); return; } }
     m.render();
   };
   if (gate) {

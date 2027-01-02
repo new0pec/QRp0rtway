@@ -59,27 +59,31 @@ function refreshIfDue(every) {
   if (loading || document.hidden || closeTicket) return; // com um cartão aberto espera, para não mexer na lista por baixo
   if (Date.now() - lastTry >= (failing ? REFRESH_RETRY : every)) loadFlights();
 }
+async function readFlights() {
+  const response = await fetch(PROXY + PAGE.url, { signal: AbortSignal.timeout(25000) });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const html = await response.text();
+  const dateMatch = html.match(/(\d{2})(\w{3})(\d{2})\s+(\d{2}):(\d{2})/);
+  let pageDate = new Date();
+  if (dateMatch) {
+    const months = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+    pageDate = new Date(2000 + parseInt(dateMatch[3]), months[dateMatch[2]] ?? new Date().getMonth(), parseInt(dateMatch[1]));
+  }
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const flights = [];
+  for (const tr of doc.querySelectorAll('tr')) {
+    const cells = Array.from(tr.querySelectorAll('td')).map(td => td.textContent.trim());
+    if (cells.length >= 4 && /^[A-Z0-9]{2,3}$/.test(cells[0]) && /^\d+$/.test(cells[1])) flights.push(parseRow(cells, pageDate));
+  }
+  return flights;
+}
 async function loadFlights() {
   if (loading) return;
   loading = true; lastTry = Date.now();
   const tbody = document.getElementById('tbody');
   if (!allFlights.length && !failing) tbody.innerHTML = `<tr><td colspan="${COLS}" class="loading">A ler o FLIC…</td></tr>`;
   try {
-    const response = await fetch(PROXY + PAGE.url, { signal: AbortSignal.timeout(25000) });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const html = await response.text();
-    const dateMatch = html.match(/(\d{2})(\w{3})(\d{2})\s+(\d{2}):(\d{2})/);
-    let pageDate = new Date();
-    if (dateMatch) {
-      const months = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
-      pageDate = new Date(2000 + parseInt(dateMatch[3]), months[dateMatch[2]] ?? new Date().getMonth(), parseInt(dateMatch[1]));
-    }
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const flights = [];
-    for (const tr of doc.querySelectorAll('tr')) {
-      const cells = Array.from(tr.querySelectorAll('td')).map(td => td.textContent.trim());
-      if (cells.length >= 4 && /^[A-Z0-9]{2,3}$/.test(cells[0]) && /^\d+$/.test(cells[1])) flights.push(parseRow(cells, pageDate));
-    }
+    const flights = await readFlights();
     const now = new Date(), cutoff = new Date(now.getTime() - 3 * 60 * 60 * 1000);
     allFlights = flights.filter(f => !isHiddenAirline(f)).filter(f => !f.flightTime || f.flightTime >= cutoff);
     renderTable(getFiltered());
@@ -515,7 +519,10 @@ function startRadar(box, reg, stand) {
   // (ou Lisboa); sem sinal do avião, a região de Lisboa.
   const points = () => {
     const mine = me && { ...me, pad: [16, 16, 22, 16] }, home = spot ? { ...spot, pad: [44, 26, 22, 26] } : { ...LIS, pad: [14, 44, 22, 14] };
-    return plane ? [{ ...place(), pad: [26, 26, 30, 26] }, mine || home] : [{ ...LIS, pad: [14, 44, 22, 14] }, mine].filter(Boolean);
+    const pts = plane ? [{ ...place(), pad: [26, 26, 30, 26] }, mine || home] : [{ ...LIS, pad: [14, 44, 22, 14] }, mine].filter(Boolean);
+    // A porta de desembarque ocupa o topo do mapa: deixa-lhe espaço, se o mapa tiver altura para isso
+    const roof = map.clientHeight >= 150 && box.querySelector('.gate:not([hidden])') ? 54 : 0;
+    return pts.map(p => ({ ...p, pad: [p.pad[0] + roof, ...p.pad.slice(1)] }));
   };
   const best = pts => m.fit(pts, plane ? 17 : 8);
   const frame = smooth => { seen = !!plane; m.go(best(points()), smooth); };
@@ -575,11 +582,70 @@ function startRadar(box, reg, stand) {
     stop: () => { stopped = true; m.stop(); sized.disconnect(); clearInterval(timer); },
   };
 }
+// Só nas Chegadas: porta de desembarque, à vista no mapa de baixo depois de o FLIC dar o voo como ARRIVED. O FLIC não traz
+// a porta e não há regra fixa, por isso é o motorista que a escolhe. Fica guardada neste telemóvel durante GATE_KEEP.
+const GATES = ['N', 'S', 'T', 'S2'], GATE_KEY = 'porta-desembarque', GATE_KEEP = 12 * 60 * 60 * 1000, GATE_CHECK = 60 * 1000;
+function savedGates() {
+  try {
+    const all = JSON.parse(localStorage.getItem(GATE_KEY)) || {};
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => v && GATES.includes(v.gate) && Date.now() - v.at < GATE_KEEP));
+  } catch { return {}; }
+}
+function saveGate(id, gate) {
+  const all = savedGates();
+  if (gate) all[id] = { gate, at: Date.now() }; else delete all[id];
+  try { localStorage.setItem(GATE_KEY, JSON.stringify(all)); } catch { /* sem armazenamento */ }
+}
+const gateBox = `<div class="gate" hidden>
+    <button type="button" class="gate-bar"><span>Porta de<br>desembarque</span><b></b></button>
+    <div class="gate-pick" role="group" aria-label="Escolher a porta de desembarque" hidden>${GATES.map(g => `<button type="button" data-gate="${g}">${g}</button>`).join('')}<button type="button" class="gate-back" aria-label="Voltar sem mudar"><svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button></div></div>`;
+// Devolve a função que a desliga
+function startGate(el, f) {
+  const bar = el.querySelector('.gate-bar'), pick = el.querySelector('.gate-pick'), id = `${f.fullFlight} ${f.registration}`;
+  let gate = (savedGates()[id] || {}).gate || '', timer = null;
+  const draw = () => {
+    bar.querySelector('b').textContent = gate || '?';
+    bar.classList.toggle('empty', !gate);
+    bar.setAttribute('aria-label', gate ? `Porta de desembarque ${gate}. Toca para mudar` : 'Porta de desembarque por escolher. Toca para escolher');
+    pick.querySelectorAll('[data-gate]').forEach(b => b.setAttribute('aria-pressed', b.dataset.gate === gate));
+  };
+  const open = on => {
+    bar.hidden = on; pick.hidden = !on;
+    (on ? pick.querySelector('[aria-pressed=true]') || pick.querySelector('button') : bar).focus({ preventScroll: true });
+  };
+  bar.addEventListener('click', () => open(true));
+  pick.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.gate) { gate = b.dataset.gate === gate ? '' : b.dataset.gate; saveGate(id, gate); draw(); } // tocar na escolhida limpa-a
+    open(false);
+  });
+  pick.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); open(false); } });
+  // Arrastar o mapa não começa em cima da porta
+  for (const type of ['pointerdown', 'wheel']) el.addEventListener(type, e => e.stopPropagation());
+  const arrived = () => f.remarks === 'ARRIVED';
+  const stop = () => { clearInterval(timer); timer = null; };
+  draw();
+  el.hidden = !arrived();
+  // Com o cartão aberto a lista não se atualiza: até o avião chegar, pergunta ao FLIC só por este voo
+  let asking = false;
+  if (!arrived()) timer = setInterval(async () => {
+    if (asking || document.hidden) return;
+    asking = true;
+    try {
+      const now = (await readFlights()).find(x => x.fullFlight === f.fullFlight && x.registration === f.registration && x.sta === f.sta);
+      if (timer && now && now.remarks === 'ARRIVED') { Object.assign(f, { remarks: now.remarks, ata: now.ata }); stop(); el.hidden = false; }
+    } catch { /* tenta de novo daqui a pouco */ }
+    asking = false;
+  }, GATE_CHECK);
+  return stop;
+}
 const radarBox = `<div class="radar" data-state="wait">
   <div class="radar-map"><div class="radar-tiles"></div><span class="radar-lis"><i></i>LIS</span><span class="radar-stand" hidden><b></b></span><span class="radar-me park-me" hidden></span>
     <span class="radar-plane"><svg width="34" height="34" viewBox="3 1 20 20" aria-hidden="true"><path d="M13 3c.7 0 1.2.6 1.2 1.4V9l6.3 3.6v1.7l-6.3-1.8v3.8l1.8 1.4V19L13 18.2l-3 .8v-1.3l1.8-1.4v-3.8l-6.3 1.8v-1.7L11.8 9V4.4C11.8 3.6 12.3 3 13 3z"/></svg></span>
     <button type="button" class="radar-auto" aria-label="Voltar a mostrar o avião e a tua posição"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="8" r="1.7" fill="currentColor"/><path d="M8 .8v2.6M8 12.6v2.6M.8 8h2.6M12.6 8h2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Auto</button>
-    <small class="radar-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> <a class="radar-source" target="_blank" rel="noopener" hidden></a></small></div>
+    <small class="radar-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> <a class="radar-source" target="_blank" rel="noopener" hidden></a></small>
+    ${gateBox}</div>
   <p class="radar-info"><span class="radar-text" aria-live="polite"></span><span class="radar-age"></span></p>
 </div>`;
 
@@ -992,12 +1058,13 @@ function showStandCheck(f, tr) {
     go.disabled = button === 'locked' || button === 'gps';
     go.textContent = button === 'locked' ? (offStandOK ? 'Vai para o stand ou para a zona da pausa' : 'Vai para o stand para gerar o QR code!') : button === 'gps' ? 'À espera de GPS preciso…' : button === 'free' ? 'Continuar fora do stand' : 'Continuar para o QR code';
   }, me => { if (radar) radar.setMe(me); });
-  let radar = null;
+  let radar = null, stopGate = null;
   const onKey = e => { if (e.key === 'Escape') closeTicket(); };
   closeTicket = () => {
     closeTicket = null;
     place.stop();
     if (radar) radar.stop();
+    if (stopGate) stopGate();
     document.removeEventListener('keydown', onKey);
     hideFromReaders(page, false);
     overlay.classList.add('done');
@@ -1012,6 +1079,7 @@ function showStandCheck(f, tr) {
   document.body.appendChild(overlay);
   overlay.querySelector('.ticket').focus({ preventScroll: true });
   place.frame();
+  if (aware) stopGate = startGate(overlay.querySelector('.gate'), f); // antes do radar, que lhe deixa espaço no mapa
   if (aware) radar = startRadar(overlay.querySelector('.duo-plane .radar'), f.registration, stand);
 }
 
